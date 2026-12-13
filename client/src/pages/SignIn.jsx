@@ -152,7 +152,7 @@ const SignIn = ({ onLoginSuccess, notice = '' }) => {
             )}
             <p className="mt-6 text-sm text-muted">
               Just looking?{' '}
-              <a href="/?demo" className="text-ink underline underline-offset-4 decoration-line hover:decoration-ink transition-colors">
+              <a href="/?demo" className="inline-block py-3 -my-3 text-ink underline underline-offset-4 decoration-line hover:decoration-ink transition-colors">
                 Try the demo
               </a>
             </p>
