@@ -66,6 +66,26 @@ test('5xx, timeout and network errors switch; 400/401/403 are surfaced, not paid
   assert.equal(isSwitchableError(null), false);
 });
 
+test('switchOnAuthError: a rejected key (401/403) moves to a free backup; a 400 still surfaces', async () => {
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    for (const status of [401, 403]) {
+      const primary = fakeLlm('anthropic', () => { throw Object.assign(new Error(`Claude API error ${status}`), { status }); });
+      const backup = fakeLlm('groq', () => ({ content: 'from groq' }));
+      const llm = createFallbackLLM(primary, backup, { switchOnAuthError: true });
+      assert.equal((await llm.chat([])).content, 'from groq');
+      assert.equal(llm.fellBack, true);
+    }
+    const primary = fakeLlm('anthropic', () => { throw Object.assign(new Error('Claude API error 400'), { status: 400 }); });
+    const backup = fakeLlm('groq', () => ({ content: 'x' }));
+    await assert.rejects(createFallbackLLM(primary, backup, { switchOnAuthError: true }).chat([]), /400/);
+    assert.equal(backup.calls.length, 0);
+  } finally {
+    console.error = originalError;
+  }
+});
+
 test('switchToBackup: moves to the backup when allowed, is a no-op otherwise', async () => {
   const groq = fakeLlm('groq', () => ({ content: 'groq' }));
   const claude = fakeLlm('anthropic', () => ({ content: 'claude' }));

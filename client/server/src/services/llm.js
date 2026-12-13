@@ -272,7 +272,10 @@ export function createLLM(options = {}) {
   // owner, or no tier
   const make = p => (p === 'anthropic' ? createAnthropicLLM({ maxRetries: 1, ...rest, budget }) : groqChain(rest, budget));
   const [first, ...others] = ownerChain();
-  return others.length ? createFallbackLLM(make(first), make(others[0]), { manualSwitch: false }) : make(first);
+  // A rejected Claude key (401/403) still hands the owner to the free Groq backup instead of failing every message
+  return others.length
+    ? createFallbackLLM(make(first), make(others[0]), { manualSwitch: false, switchOnAuthError: others[0] !== 'anthropic' })
+    : make(first);
 }
 
 // Rate limit, provider 5xx, timeout, network trouble: worth handing to the backup. Never 400/401/403
@@ -290,7 +293,9 @@ export function isSwitchableError(err) {
  * switchToBackup(): lets the agent move on after repeated malformed tool calls; only when manualSwitch is
  * true (a backup that is weaker than the primary is not worth switching to for that).
  */
-export function createFallbackLLM(primary, backup, { manualSwitch = true } = {}) {
+export function createFallbackLLM(primary, backup, { manualSwitch = true, switchOnAuthError = false } = {}) {
+  // switchOnAuthError: only for a free backup, so a bad key on the primary is never silently paid for elsewhere
+  const isAuthError = err => switchOnAuthError && [401, 403].includes(Number(err?.status));
   let active = primary;
   const toBackup = (reason) => {
     if (active === backup) return false;
@@ -304,7 +309,8 @@ export function createFallbackLLM(primary, backup, { manualSwitch = true } = {})
         return await primary[method](...args);
       } catch (err) {
         // A nested chain may have switched internally; only move on when it has nothing left
-        if (!isSwitchableError(err)) throw err;
+        if (!isSwitchableError(err) && !isAuthError(err)) throw err;
+        if (isAuthError(err)) console.error(`LLM key rejected by ${primary.provider} (${err.status}): fix or replace the key; using the backup for now`);
         toBackup(err.code || err.status || err.message);
       }
     }
