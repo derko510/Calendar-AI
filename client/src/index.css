@@ -62,10 +62,16 @@ html, body {
 
 @media (max-width: 639px) {
   .schedule-shell {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: var(--phone-top, 0px);
     height: var(--phone-height, 100dvh);
     padding-top: env(safe-area-inset-top);
     background: white;
   }
+  /* Keyboard open: give the space to the conversation and composer */
+  .schedule-shell[data-keyboard] .phone-nav { display: none; }
   .schedule-shell section > .bg-surface {
     border: 0;
     border-radius: 0;

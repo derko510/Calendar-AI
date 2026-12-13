@@ -85,13 +85,23 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
   useEffect(() => {
     const viewport = window.visualViewport;
     if (!phone || !viewport) return;
+    // iOS Safari keeps the page its full height and slides the visible part up when the keyboard opens,
+    // so the shell follows both the visible height and its offset; otherwise only the bottom nav stays in view.
     const resize = () => {
-      if (!viewportRef.current || viewport.scale !== 1) return;
-      viewportRef.current.style.setProperty('--phone-height', `${viewport.height}px`);
+      const shell = viewportRef.current;
+      if (!shell || viewport.scale !== 1) return;
+      shell.style.setProperty('--phone-height', `${viewport.height}px`);
+      shell.style.setProperty('--phone-top', `${Math.max(0, viewport.offsetTop)}px`);
+      // The keyboard takes well over 120px; browser toolbars showing or hiding take less
+      shell.toggleAttribute('data-keyboard', window.innerHeight - viewport.height > 120);
     };
     resize();
     viewport.addEventListener('resize', resize);
-    return () => viewport.removeEventListener('resize', resize);
+    viewport.addEventListener('scroll', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      viewport.removeEventListener('scroll', resize);
+    };
   }, [phone, loading]);
   const toastTimer = useRef(null);
   const inFlight = useRef(null);
