@@ -53,6 +53,8 @@ const Dialog = ({ open, onClose, labelledBy, children, className = '', initialFo
 
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
+        // An open menu inside the dialog (the calendar picker) closes itself first
+        if (e.target?.closest?.('[data-escape-scope]')) return;
         e.stopPropagation();
         e.preventDefault();
         if (confirmingRef.current) setConfirming(false); // Esc on the prompt = keep editing
