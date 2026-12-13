@@ -536,7 +536,7 @@ const RealCalendarBot = ({ demo = false, destinations, events, inputRef, loadedR
               }`}
             >
               <p className="text-[14.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-                <LinkifiedText text={message.content} linkClassName={linkClass} />
+                <LinkifiedText text={message.content} linkClassName={linkClass} emphasis={message.type !== 'user'} />
               </p>
               {message.events?.length > 0 && (
                 <div className="mt-3 space-y-2">
