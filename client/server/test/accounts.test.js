@@ -86,6 +86,8 @@ test('postgres adapter: ? placeholders become $n and the shared SQL works', asyn
     return /^\s*(SELECT)/i.test(text) ? { rows: stmt.all(...values) } : (stmt.run(...values), { rows: [] });
   };
   const store = createPgStoreFromQuery(query, () => db.close());
+  assert.equal(await store.ping(), true);
+  assert.equal(seen.length, 1, 'ping is one read-only query and creates no tables');
   await store.upsertLinked(A, { sub: W, email: 'w@x.com', name: '', picture: '' }, 'enc');
   assert.equal((await store.getLinked(A, W)).refreshTokenEnc, 'enc');
   assert.ok(seen.some(s => s.includes('$8')) && !seen.some(s => s.includes('?')));

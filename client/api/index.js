@@ -10,6 +10,7 @@ import assistantRoutes from '../server/src/routes/assistant.js';
 import authRoutes from '../server/src/routes/auth.js';
 import { groqKey, llmProvider, activeModel } from '../server/src/services/llm.js';
 import { ownerEmails, publicAccess, demoChatEnabled } from '../server/src/auth/requireUser.js';
+import { getAccountStore, storeBackend } from '../server/src/auth/accountStore.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -54,8 +55,18 @@ app.use('/api/auth', authRoutes);
 app.use('/api/assistant', assistantRoutes);
 
 // Configuration booleans and labels only: never any part of a key or secret
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   const { GOOGLE_CLIENT_ID, VITE_GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET } = process.env;
+  // ?deep=1 also checks that the account store answers a read-only query (linked accounts depend on it)
+  let accountStoreReachable;
+  if (req.query.deep === '1') {
+    try {
+      const store = await getAccountStore();
+      accountStoreReachable = store ? await store.ping() : false;
+    } catch {
+      accountStoreReachable = false;
+    }
+  }
   res.json({
     status: 'OK',
     timestamp: new Date().toISOString(),
@@ -68,6 +79,8 @@ app.get('/api/health', (req, res) => {
     ownersConfigured: ownerEmails().length > 0,
     publicAccess: publicAccess(),
     demoChat: demoChatEnabled(),
+    accountStore: storeBackend(),
+    ...(accountStoreReachable !== undefined && { accountStoreReachable }),
     commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) || 'local'
   });
 });

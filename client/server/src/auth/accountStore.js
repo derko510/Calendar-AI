@@ -190,6 +190,12 @@ function createSqlStore(adapter, { kind }) {
       return true;
     },
 
+    // Read-only reachability check (health endpoint): no schema, no rows
+    async ping() {
+      await adapter.all('SELECT 1 AS ok', []);
+      return true;
+    },
+
     close: () => adapter.close?.()
   };
 }

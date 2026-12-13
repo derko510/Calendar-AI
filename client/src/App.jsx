@@ -34,9 +34,11 @@ function AuthenticatedApp() {
         setUserCredential(cred);
         setStatus(cred ? 'signedIn' : 'signedOut');
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
-        setNotice('Could not reach the server to restore your session. Try signing in again.');
+        setNotice(err?.code === 'auth_not_configured'
+          ? 'Google sign-in is not set up on this deployment. You can still try the demo.'
+          : 'Could not reach the server to restore your session. Try signing in again.');
         setStatus('signedOut');
       });
     // The refresh token was revoked or expired mid-session: back to the sign-in page
