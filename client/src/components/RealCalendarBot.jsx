@@ -1,3 +1,5 @@
+import usePhone from '../hooks/usePhone';
+import CalendarDestination from './CalendarDestination';
 import { API_BASE_URL } from '../utils/apiBase';
 import { useState, useEffect, useRef } from 'react';
 import { ArrowUp, Loader2, Calendar, RefreshCw, Clock, MapPin, Trash2, X, Video, ChevronRight } from 'lucide-react';
@@ -28,7 +30,8 @@ const isAlreadyGone = (err) => {
 
 const linkClass = 'underline underline-offset-2 decoration-current/40 hover:decoration-current [overflow-wrap:anywhere]';
 
-const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreateEvent, onDeleteEvent, onOpenEvent, onRefresh, refreshing = false }) => {
+const RealCalendarBot = ({ demo = false, destinations, events, inputRef, loadedRange, onCreateEvent, onDeleteEvent, onOpenEvent, onRefresh, refreshing = false }) => {
+  const phone = usePhone();
   const suggestedPrompts = [
     'What is next on my calendar?',
     'When is my next interview?',
@@ -56,11 +59,11 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
   const textareaRef = inputRef || localInputRef;
 
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   };
 
   useEffect(() => {
-    scrollToBottom();
+    if (messages.length > 1) scrollToBottom();
   }, [messages]);
 
   // Grow the textarea with its content, up to ~5 lines
@@ -120,7 +123,7 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
       return { parsed, startISO, endISO };
     });
     const actionId = String(Date.now());
-    setPendingCreate({ id: actionId, events: enriched });
+    setPendingCreate({ id: actionId, events: enriched, calendarId: destinations[0]?.id || '' });
     const count = enriched.length;
     setMessages(prev => [...prev, {
       id: Date.now() + 1,
@@ -133,7 +136,8 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
 
   const confirmCreateEvent = async (actionId) => {
     if (!pendingCreate || pendingCreate.id !== actionId) return;
-    const { events: eventsToCreate } = pendingCreate;
+    const { events: eventsToCreate, calendarId } = pendingCreate;
+    if (!destinations.some(c => c.id === calendarId)) return;
     setPendingCreate(null);
     setIsLoading(true);
     try {
@@ -151,7 +155,7 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
             location: parsed.location || '',
             start: { dateTime: startISO, timeZone: tz },
             end:   { dateTime: endISO,   timeZone: tz }
-          }));
+          }, calendarId));
         } catch (err) {
           failures.push(`${parsed.title} — ${reasonOf(err)}`);
         }
@@ -268,7 +272,6 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
         ...(failures.length > 0 && removed === 0 && { isError: true })
       }]);
     } catch (error) {
-      console.error('Delete events error:', error);
       setMessages(prev => [...prev, {
         id: Date.now() + 1,
         type: 'bot',
@@ -329,7 +332,6 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
         }]);
       }
     } catch (error) {
-      console.error('Chat error:', error);
       setMessages(prev => [...prev, {
         id: Date.now() + 1,
         type: 'bot',
@@ -444,6 +446,7 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
             <Clock className="w-3 h-3" aria-hidden="true" />
             <span>{formatEventTime(event)}</span>
           </span>
+          {event.calendarName && <span className="block text-xs text-muted break-words">{event.calendarName}</span>}
         </button>
         {(location || joinLinks.length > 0) && (
           <div className="px-3 pb-2 space-y-1.5">
@@ -481,12 +484,14 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
     );
   };
 
+  const showStarters = phone && messages.length === 1;
+
   return (
     <div className="bg-surface rounded-2xl border border-line flex flex-col h-full overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 sm:py-3.5 border-b border-line">
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 sm:py-3.5 border-b border-line bg-paper sm:bg-surface">
         <div className="min-w-0">
-          <h2 className="font-serif text-[26px] leading-none text-ink">Ask</h2>
+          <h2 className="font-serif text-[26px] leading-none text-ink">{phone ? 'Ask your calendar' : 'Ask'}</h2>
           <p className="mt-1 text-xs text-muted truncate">
             {`${events?.length || 0} events loaded${demo ? ' · sample data' : ''}`}
           </p>
@@ -505,7 +510,21 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
 
       {/* Messages */}
       <div className="flex-1 min-h-0 overflow-y-auto scroll-quiet px-4 sm:px-5 py-5 space-y-5" role="log" aria-live="polite" aria-label="Conversation">
-        {messages.map((message) => (
+        {showStarters && (
+          <div className="pt-2">
+            <h3 className="font-serif text-[36px] leading-[1.1] tracking-tight">What’s on your mind?</h3>
+            <p className="text-muted text-sm mt-3 mb-6">Ask about your schedule or type a plan. You’ll review any changes before they’re saved.</p>
+            {[0, 2, 3, 5].map(i => (
+              <button key={i} type="button" onClick={() => submitPrompt(suggestedPrompts[i])}
+                className="flex w-full items-center gap-3 border-t border-line py-4 text-left text-[15px] active:bg-paper">
+                {i === 5 ? <Calendar size={18} className="text-accent" /> : <Clock size={18} className="text-muted" />}
+                <span className="flex-1">{suggestedPrompts[i]}</span>
+                <ChevronRight size={16} className="text-muted" />
+              </button>
+            ))}
+          </div>
+        )}
+        {messages.filter(m => !phone || m.id !== 1).map((message) => (
           <div key={message.id} className={`flex ${message.type === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div
               className={`min-w-0 ${
@@ -542,11 +561,19 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
                       </div>
                     ))}
                   </div>
+                  {pendingCreate?.id === message.action.id && (
+                    <CalendarDestination
+                      choices={destinations}
+                      value={pendingCreate.calendarId}
+                      onChange={calendarId => setPendingCreate(prev => ({ ...prev, calendarId }))}
+                      disabled={isLoading}
+                    />
+                  )}
                   <div className="flex gap-2">
                     <button
                       type="button"
                       onClick={() => confirmCreateEvent(message.action.id)}
-                      disabled={actionPending(pendingCreate, message.action.id)}
+                      disabled={actionPending(pendingCreate, message.action.id) || !destinations.some(c => c.id === pendingCreate?.calendarId)}
                       className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3.5 py-1.5 text-xs font-medium text-paper hover:bg-ink-soft disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Calendar className="w-3 h-3" aria-hidden="true" />
@@ -606,7 +633,7 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
       </div>
 
       {/* Suggestions: one scrollable row; the trailing spacer keeps the last chip clear of the edge */}
-      <div className="border-t border-line pt-3">
+      {!phone && <div className="border-t border-line pt-3">
         <div
           className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-4 sm:px-5 pb-3 [mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%-24px),transparent)]"
           onWheel={handlePromptWheel}
@@ -618,16 +645,16 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
               type="button"
               onClick={() => submitPrompt(prompt)}
               disabled={isLoading}
-              className="shrink-0 whitespace-nowrap rounded-full border border-line px-3 py-1 text-xs text-ink-soft hover:bg-paper hover:border-[#D6CFC2] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="shrink-0 whitespace-nowrap rounded-full border border-line px-3 py-2.5 sm:py-1 text-sm sm:text-xs text-ink-soft hover:bg-paper hover:border-[#D6CFC2] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {prompt}
             </button>
           ))}
           <span className="shrink-0 w-3" aria-hidden="true" />
         </div>
-      </div>
+      </div>}
 
-      <form id="calendar-ai-chat-form" onSubmit={handleSubmit} className="px-4 sm:px-5 pb-4 sm:pb-5 pt-1">
+      <form id="calendar-ai-chat-form" onSubmit={handleSubmit} className="px-3 sm:px-5 pb-2 sm:pb-5 pt-1">
         <div className="flex items-end gap-2 rounded-[22px] border border-line bg-paper/50 pl-4 pr-1.5 py-1.5 focus-within:border-[#CFC7B8] focus-within:bg-surface transition-colors">
           <label htmlFor="chat-input" className="sr-only">Message the assistant</label>
           <textarea
@@ -637,14 +664,14 @@ const RealCalendarBot = ({ demo = false, events, inputRef, loadedRange, onCreate
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder="Ask, or say “lunch with Sam Friday at 1”"
+            placeholder={phone ? 'Ask a question or add a plan' : 'Ask, or say “lunch with Sam Friday at 1”'}
             className="min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[16px] sm:text-[14.5px] leading-snug text-ink placeholder:text-muted/70 focus:outline-none max-h-[120px]"
             aria-describedby="chat-input-hint"
           />
           <button
             type="submit"
             disabled={isLoading || !input.trim()}
-            className="bg-ink text-paper p-2 rounded-full hover:bg-ink-soft disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
+            className="bg-ink text-paper p-3 sm:p-2 rounded-full hover:bg-ink-soft disabled:opacity-25 disabled:cursor-not-allowed transition-colors"
             aria-label="Send message"
           >
             {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}

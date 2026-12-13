@@ -171,3 +171,8 @@ client/evals/results/*
 .env*
 !.env.example
 !**/.env.example
+
+# Local account store (node:sqlite, linked Google accounts)
+client/.data/
+*.sqlite-wal
+*.sqlite-shm

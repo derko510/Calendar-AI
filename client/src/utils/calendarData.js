@@ -1,3 +1,4 @@
+import { inviteKey } from './accountCalendars';
 // Pure helpers for the loaded event list: identity, merging fetched windows, cross-calendar de-duplication.
 import { getEventStart, getEventEnd } from './eventUtils';
 
@@ -33,14 +34,15 @@ export const mergeEvents = (prev, fetched, from, to, replaces) => {
 const copyScore = (e) =>
   (e.isWritable !== false ? 4 : 0) + (e.calendarPrimary || e.calendarId === 'primary' ? 2 : 0) + (e.organizer?.self ? 1 : 0);
 
-/** One copy per event id across calendars, preferring the writable / primary copy. */
+/** One copy per invitation occurrence across calendars, preferring the writable / primary copy. */
 export const dedupeAcrossCalendars = (events) => {
   const best = new Map();
   for (const e of events) {
-    const current = best.get(e.id);
-    if (!current || copyScore(e) > copyScore(current)) best.set(e.id, e);
+    const key = inviteKey(e);
+    const current = best.get(key);
+    if (!current || copyScore(e) > copyScore(current)) best.set(key, e);
   }
-  return best.size === events.length ? events : events.filter(e => best.get(e.id) === e);
+  return best.size === events.length ? events : events.filter(e => best.get(inviteKey(e)) === e);
 };
 
 /** Calendars shown by default: the ones Google marks selected (and always the primary). */

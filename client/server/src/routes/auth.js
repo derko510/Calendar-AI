@@ -12,6 +12,12 @@ import {
   sessionCookie
 } from '../auth/session.js';
 import { isEmailAllowed } from '../auth/requireUser.js';
+import {
+  MAX_LINKED_ACCOUNTS,
+  decryptRefreshToken,
+  encryptRefreshToken,
+  getAccountStore
+} from '../auth/accountStore.js';
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
@@ -78,6 +84,30 @@ async function profileFromUserinfo(accessToken) {
 const publicProfile = p => ({ email: p.email || '', name: p.name || '', picture: p.picture || '' });
 const expiresAtFrom = expiresIn => Date.now() + (Number(expiresIn) > 0 ? Number(expiresIn) : 3600) * 1000;
 
+// Errors from the account store are logged by code only (never the message: it can echo SQL values)
+const storeErrorCode = err => String(err?.code || err?.name || 'error').slice(0, 40);
+
+const primaryEntry = p => ({ id: String(p.sub || ''), ...publicProfile(p), primary: true });
+const linkedEntry = a => ({ id: a.sub, email: a.email, name: a.name, picture: a.picture, primary: false });
+const accountsList = (owner, linked) => [primaryEntry(owner), ...linked.map(linkedEntry)];
+
+// The app account for this primary Google account: the linked accounts and saved calendar visibility.
+// Never fails sign-in: with no store, or a store error, it is the primary account alone with linking off.
+async function accountState(profile) {
+  const fallback = { accounts: [primaryEntry(profile)], visibility: {}, linkingEnabled: false };
+  if (!profile?.sub) return fallback;
+  try {
+    const store = await getAccountStore();
+    if (!store) return fallback;
+    await store.upsertPrimary(profile);
+    const [linked, visibility] = await Promise.all([store.listLinked(profile.sub), store.getVisibility(profile.sub)]);
+    return { accounts: accountsList(profile, linked), visibility, linkingEnabled: true };
+  } catch (err) {
+    console.warn(`Account store read failed (${storeErrorCode(err)}); signing in without linked accounts`);
+    return fallback;
+  }
+}
+
 const router = express.Router();
 
 router.use((req, res, next) => {
@@ -143,12 +173,14 @@ router.post('/google', requireConfig, async (req, res, next) => {
       return res.status(409).json({ error: 'consent_required' });
     }
 
+    const account = await accountState(profile);
     res.set('Set-Cookie', sessionCookie(encryptSession({ refreshToken, ...profile }, sessionSecret), { secure: isSecure(req) }));
     res.json({
       accessToken: token.data.access_token,
       expiresAt: expiresAtFrom(token.data.expires_in),
       scope: token.data.scope || '',
-      profile: publicProfile(profile)
+      profile: publicProfile(profile),
+      ...account
     });
   } catch (err) {
     next(err);
@@ -186,19 +218,22 @@ router.post('/refresh', requireConfig, async (req, res, next) => {
     // Re-issue the cookie: slides the 180-day window and picks up a rotated refresh token if Google sent one
     // (encryptSession sets a new exp)
     const refreshToken = token.data.refresh_token || session.refreshToken;
+    const account = await accountState(session);
     res.set('Set-Cookie', sessionCookie(encryptSession({ ...session, refreshToken }, sessionSecret), { secure }));
     res.json({
       accessToken: token.data.access_token,
       expiresAt: expiresAtFrom(token.data.expires_in),
       scope: token.data.scope || '',
-      profile: publicProfile(session)
+      profile: publicProfile(session),
+      ...account
     });
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/auth/logout -> revoke at Google (best effort) and clear the cookie
+// POST /api/auth/logout -> revoke at Google (best effort) and clear the cookie.
+// Only the primary's token is revoked; linked accounts and calendar visibility stay saved for the next sign-in.
 router.post('/logout', async (req, res) => {
   const session = readSession(req, config().sessionSecret);
   if (session) {
@@ -212,5 +247,157 @@ router.post('/logout', async (req, res) => {
   res.set('Set-Cookie', clearedSessionCookie({ secure: isSecure(req) }));
   res.json({ ok: true });
 });
+
+// --- Linked Google accounts --------------------------------------------------------------------------------------
+// Every route below needs: the CSRF header (router-wide), a valid session cookie for an allowed primary account, and
+// body.ownerId equal to that session's Google sub. All store queries are scoped by that owner sub.
+
+const MAX_ID_LENGTH = 512;
+const isId = v => typeof v === 'string' && v.length > 0 && v.length <= MAX_ID_LENGTH;
+const unavailable = res => res.status(503).json({ error: 'linking_unavailable', linkingEnabled: false });
+
+async function requireOwner(req, res, next) {
+  try {
+    const session = readSession(req, config().sessionSecret);
+    if (!session || !session.sub) return res.status(401).json({ error: 'no_session' });
+    if (!isEmailAllowed(session.email)) return res.status(403).json({ error: 'not_allowed' });
+    if (typeof req.body?.ownerId !== 'string' || req.body.ownerId !== String(session.sub)) {
+      return res.status(403).json({ error: 'owner_mismatch' });
+    }
+    const store = await getAccountStore();
+    if (!store) return unavailable(res);
+    req.owner = { sub: String(session.sub), email: session.email || '', name: session.name || '', picture: session.picture || '' };
+    req.accountStore = store;
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Wraps a handler so store failures become a 503 with an error code in the log, never a stack trace
+const withStore = handler => async (req, res) => {
+  try {
+    await handler(req, res);
+  } catch (err) {
+    console.warn(`Account store request failed (${storeErrorCode(err)})`);
+    if (!res.headersSent) unavailable(res);
+  }
+};
+
+const listAccounts = async (store, owner) => accountsList(owner, await store.listLinked(owner.sub));
+
+// POST /api/auth/link { code, ownerId } -> { accounts }
+router.post('/link', requireConfig, requireOwner, withStore(async (req, res) => {
+  const { clientId, clientSecret, sessionSecret } = config();
+  const { owner, accountStore: store } = req;
+  const code = req.body?.code;
+  if (typeof code !== 'string' || !code || code.length > 2048) {
+    return res.status(400).json({ error: 'missing_code' });
+  }
+
+  const token = await postForm(TOKEN_URL, {
+    client_id: clientId,
+    client_secret: clientSecret,
+    code,
+    grant_type: 'authorization_code',
+    redirect_uri: 'postmessage'
+  });
+  if (!token.ok || !token.data.access_token) {
+    console.warn(`Google code exchange for a linked account failed (${token.status} ${token.data.error || 'unknown'})`);
+    const badCode = token.data.error === 'invalid_grant';
+    return res.status(badCode ? 400 : 502).json({ error: badCode ? 'invalid_code' : 'google_error' });
+  }
+
+  const profile = profileFromIdToken(token.data.id_token, clientId) || await profileFromUserinfo(token.data.access_token);
+  if (!profile) return res.status(502).json({ error: 'profile_unavailable' });
+  if (req.body.expectedAccountId && req.body.expectedAccountId !== profile.sub) {
+    return res.status(409).json({ error: 'wrong_account' });
+  }
+  if (profile.sub === owner.sub) return res.status(400).json({ error: 'cannot_link_self' });
+
+  const existing = await store.getLinked(owner.sub, profile.sub);
+  if (!existing && await store.countLinked(owner.sub) >= MAX_LINKED_ACCOUNTS) {
+    return res.status(400).json({ error: 'too_many_accounts' });
+  }
+
+  // Google sends a refresh token only on first consent: keep the saved one if this account is already linked
+  const keys = { secret: sessionSecret, ownerSub: owner.sub, accountSub: profile.sub };
+  let refreshTokenEnc = token.data.refresh_token ? encryptRefreshToken(token.data.refresh_token, keys) : null;
+  if (!refreshTokenEnc && existing && decryptRefreshToken(existing.refreshTokenEnc, keys)) {
+    refreshTokenEnc = existing.refreshTokenEnc;
+  }
+  if (!refreshTokenEnc) return res.status(409).json({ error: 'consent_required' });
+
+  await store.upsertPrimary(owner);
+  await store.upsertLinked(owner.sub, profile, refreshTokenEnc);
+  res.json({ accounts: await listAccounts(store, owner) });
+}));
+
+// POST /api/auth/unlink { accountId, ownerId } -> { accounts }
+// Deletes the saved link only. It does not revoke at Google: revocation is per Google account and OAuth client,
+// so it would also sign that account out wherever it is used as a primary, and break other owners' links to it.
+router.post('/unlink', requireConfig, requireOwner, withStore(async (req, res) => {
+  const { owner, accountStore: store } = req;
+  const accountId = req.body?.accountId;
+  if (!isId(accountId)) return res.status(400).json({ error: 'missing_account' });
+  if (accountId === owner.sub) return res.status(400).json({ error: 'cannot_unlink_primary' });
+  if (!await store.getLinked(owner.sub, accountId)) return res.status(404).json({ error: 'not_found' });
+  await store.removeLinked(owner.sub, accountId);
+  res.json({ accounts: await listAccounts(store, owner) });
+}));
+
+// POST /api/auth/token { accountId, ownerId } -> { accessToken, expiresAt } for a LINKED account
+// (the primary uses /refresh). 409 reconsent_required: the saved token no longer works, link the account again.
+router.post('/token', requireConfig, requireOwner, withStore(async (req, res) => {
+  const { clientId, clientSecret, sessionSecret } = config();
+  const { owner, accountStore: store } = req;
+  const accountId = req.body?.accountId;
+  if (!isId(accountId)) return res.status(400).json({ error: 'missing_account' });
+  if (accountId === owner.sub) return res.status(400).json({ error: 'use_refresh_for_primary' });
+
+  const linked = await store.getLinked(owner.sub, accountId);
+  if (!linked) return res.status(404).json({ error: 'not_found' });
+  const keys = { secret: sessionSecret, ownerSub: owner.sub, accountSub: linked.sub };
+  const refreshToken = decryptRefreshToken(linked.refreshTokenEnc, keys);
+  if (!refreshToken) return res.status(409).json({ error: 'reconsent_required' }); // e.g. SESSION_SECRET rotated
+
+  const token = await postForm(TOKEN_URL, {
+    client_id: clientId,
+    client_secret: clientSecret,
+    refresh_token: refreshToken,
+    grant_type: 'refresh_token'
+  });
+  if (!token.ok || !token.data.access_token) {
+    const error = token.data.error || 'unknown';
+    console.warn(`Google token refresh for a linked account failed (${token.status} ${error})`);
+    if (error === 'invalid_grant' || error === 'invalid_client' || error === 'unauthorized_client') {
+      return res.status(409).json({ error: 'reconsent_required' });
+    }
+    return res.status(502).json({ error: 'google_error' });
+  }
+
+  if (token.data.refresh_token && token.data.refresh_token !== refreshToken) {
+    try {
+      await store.updateLinkedToken(owner.sub, linked.sub, encryptRefreshToken(token.data.refresh_token, keys));
+    } catch (err) {
+      console.warn(`Saving a rotated linked token failed (${storeErrorCode(err)})`);
+    }
+  }
+  res.json({ accessToken: token.data.access_token, expiresAt: expiresAtFrom(token.data.expires_in) });
+}));
+
+// POST /api/auth/visibility { calendarId, visible, ownerId } -> { ok: true }
+// calendarId is the app's composite calendar id, treated as an opaque string
+router.post('/visibility', requireConfig, requireOwner, withStore(async (req, res) => {
+  const { owner, accountStore: store } = req;
+  const { calendarId, visible } = req.body || {};
+  if (!isId(calendarId)) return res.status(400).json({ error: 'missing_calendar' });
+  if (typeof visible !== 'boolean') return res.status(400).json({ error: 'visible_must_be_boolean' });
+  await store.upsertPrimary(owner);
+  if (!await store.setVisibility(owner.sub, calendarId, visible)) {
+    return res.status(400).json({ error: 'too_many_calendars' });
+  }
+  res.json({ ok: true });
+}));
 
 export default router;

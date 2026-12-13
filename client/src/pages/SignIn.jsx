@@ -120,8 +120,7 @@ const SignIn = ({ onLoginSuccess, notice = '' }) => {
               <span className="italic text-accent">in plain words.</span>
             </h1>
             <p className="mt-6 max-w-md text-lg text-muted leading-relaxed">
-              See your Google Calendar at a glance, ask when things happened,
-              and add plans by just typing them out.
+              See your work and personal calendars together. Ask about your schedule or type a plan to add it.
             </p>
 
             <div className="mt-10 flex flex-col sm:flex-row sm:items-center gap-4">
@@ -145,7 +144,7 @@ const SignIn = ({ onLoginSuccess, notice = '' }) => {
                   ? 'Loading Google sign-in…'
                   : isSigningIn
                   ? 'Signing you in…'
-                  : 'Read & write access to your calendar.'}
+                  : 'Sign in or create your account with Google.'}
               </p>
             </div>
             {(authError || notice) && (
@@ -181,7 +180,7 @@ const SignIn = ({ onLoginSuccess, notice = '' }) => {
       </main>
 
       <footer className="px-6 sm:px-10 py-6 text-xs text-muted">
-        Secure sign-in through Google. You stay signed in on this device until you sign out.
+        Your first Google account is your sign-in. Link more accounts from Calendars after signing in.
       </footer>
     </div>
   );

@@ -9,6 +9,21 @@ A tool-calling AI agent answers from your real calendar, and every change waits 
 
 ![Architecture](architecture.png)
 
+## Accounts and calendars
+
+Continue with Google to create your profile or return to it. Use the same Google account each time.
+Open **Calendars** to connect another Google account, then check the calendars you want to see.
+Calendar views and new assistant searches use the visible calendars. Choose **Add to** in the event
+form or a chat proposal to pick a visible calendar you can edit. Removing a link leaves events in Google.
+See [deployment](DEPLOYMENT.md) for account storage setup.
+
+## On a phone
+
+The agenda opens to the selected day and the six days after it. Swipe to change weeks or tap the
+month to jump to a date. Tap an open time to draft an event. Free-time suggestions use visible
+calendars only. Search works locally on the events already loaded. Changing which calendars are
+visible starts a new conversation so earlier results stay out of future searches.
+
 ## What it does
 
 - **Answers questions** about past and upcoming events: "what's next?", "what did I do last weekend?", "when am I flying to New York?"
@@ -18,7 +33,7 @@ A tool-calling AI agent answers from your real calendar, and every change waits 
 
 ## How it works
 
-1. The browser signs in with Google and loads events **straight from Google Calendar**. There is no database.
+1. The browser signs in with Google and loads events **straight from Google Calendar**. A separate account store keeps linked credentials and calendar choices.
 2. A chat message goes to one serverless API route with the events and your time zone.
 3. The **agent** asks the model what to do. The model calls a tool, `search_events`, with filters (keywords, past/now/upcoming, a date range).
 4. **Plain code** runs that search in your time zone and returns only the matching events.
@@ -51,12 +66,12 @@ What the numbers mean, and their limits:
 - **An agent with tools, not one big prompt.** Models are unreliable at date arithmetic; code is exact. Cost also stays flat as the calendar grows, because only search results reach the model.
 - **No vector database.** Calendar questions depend on time and exact names. Date filters plus a small synonym list ("dentist" also matches "dental") do the job with no extra infrastructure.
 - **The AI proposes, the user confirms.** Deletes are limited to events the agent found by searching, so a guessed id or a malicious invite cannot change the calendar.
-- **Stateless server.** One encrypted cookie is the only per-user state. Nothing to back up or leak.
+- **Account storage.** The primary session lives in an encrypted cookie. Linked refresh tokens are encrypted in the account database.
 - **Two AI tiers.** The owner's accounts get Claude Haiku 5.5 (about $0.0005 per message). Everyone else, and the demo, get Groq's free tier only and are rate limited, so visitors cannot spend the owner's money.
 
 ## Security model
 
-- Google authorization-code sign-in. The refresh token is encrypted with AES-256-GCM in an httpOnly cookie; page JavaScript never sees it. The page holds a 1-hour access token in memory only.
+- Google authorization-code sign-in. The primary refresh token is encrypted with AES-256-GCM in an httpOnly cookie; page JavaScript never sees it. The page holds a 1-hour access token in memory only.
 - The chat route requires a session (or the demo flag) and decides the AI tier from the signed-in email.
 - Auth routes require a custom header and an exact-match origin list; the cookie is SameSite=Lax.
 - Calendar text is treated as untrusted: only http and https links become clickable, and HTML is parsed to text.

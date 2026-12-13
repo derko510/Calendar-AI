@@ -15,6 +15,8 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       host: '127.0.0.1',
+      // Preserve Vite's default deny rules and keep local account storage out of HTTP responses.
+      fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.data/**', '**/*.sqlite*'] },
       port: 5173,
       // API runs separately in dev (npm run dev:api); same paths as production
       proxy: {

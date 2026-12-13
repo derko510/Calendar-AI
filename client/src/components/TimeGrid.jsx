@@ -42,6 +42,14 @@ const TimeGrid = memo(function TimeGrid({ days, events, now, onEventClick, onCre
     el.scrollTop = Math.max(0, (scrollTarget.minutes - 60) * PX_PER_MIN);
   }, [scrollTarget]);
 
+  // On phones the week scrolls sideways. Open with the selected date in view.
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (single || !el || el.scrollWidth <= el.clientWidth) return;
+    const today = days.findIndex(day => isToday(day));
+    el.scrollLeft = Math.max(0, today - 1) * ((el.scrollWidth - 48) / 7);
+  }, [days, single]);
+
   // ---- All-day row: lanes of bars spanning day columns ----
   const allDay = useMemo(() => {
     const rangeStart = new Date(rangeStartMs);
@@ -134,10 +142,10 @@ const TimeGrid = memo(function TimeGrid({ days, events, now, onEventClick, onCre
   };
 
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const gutter = 'w-12 sm:w-14 shrink-0';
+  const gutter = 'w-12 sm:w-14 shrink-0 bg-surface sticky left-0 z-[25]';
 
   return (
-    <div ref={scrollerRef} className="h-full overflow-y-auto overflow-x-hidden scroll-quiet [scrollbar-gutter:stable]">
+    <div ref={scrollerRef} className={`h-full overflow-auto scroll-quiet sm:[scrollbar-gutter:stable] ${single ? '' : 'week-scroll'}`}>
       {/* Sticky header: day names + all-day row */}
       <div className="sticky top-0 z-30 bg-surface border-b border-line">
         <div className="flex">
@@ -225,7 +233,7 @@ const TimeGrid = memo(function TimeGrid({ days, events, now, onEventClick, onCre
 
       {/* Time grid */}
       <div className="flex relative" style={{ height: 24 * HOUR_HEIGHT }}>
-        <div className={`${gutter} relative`} aria-hidden="true">
+        <div className={`${gutter}`} aria-hidden="true">
           {HOURS.slice(1).map(h => (
             <div key={h} className="absolute right-2 text-[10.5px] text-muted -translate-y-1/2 whitespace-nowrap" style={{ top: h * HOUR_HEIGHT }}>
               {format(new Date(2000, 0, 1, h), 'h a')}

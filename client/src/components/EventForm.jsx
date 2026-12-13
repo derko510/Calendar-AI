@@ -1,3 +1,4 @@
+import CalendarDestination from './CalendarDestination';
 import { useState, useId } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useDialogDirty } from '../hooks/useDialogGuard';
@@ -13,7 +14,9 @@ const labelClass = 'block text-[11px] font-medium uppercase tracking-[0.08em] te
  * askNotify: the event has guests, so saving first asks whether to email them (sendUpdates all | none).
  * Unsaved changes are reported to the enclosing Dialog, which then confirms before Esc / backdrop close.
  */
-const EventForm = ({ initial, heading, headingId, submitLabel = 'Save', onSubmit, onCancel, note, askNotify = false }) => {
+const EventForm = ({ initial, destinations, heading, headingId, submitLabel = 'Save', onSubmit, onCancel, note, askNotify = false }) => {
+  const [destination, setDestination] = useState(() => destinations?.[0]?.id || '');
+  const unavailable = destinations && !destinations.some(c => c.id === destination);
   const [values, setValues] = useState(initial);
   const [baseline] = useState(() => JSON.stringify(initial));
   const [saving, setSaving] = useState(false);
@@ -55,12 +58,12 @@ const EventForm = ({ initial, heading, headingId, submitLabel = 'Save', onSubmit
   };
 
   const submit = async (options = {}) => {
-    if (saving) return;
+    if (saving || unavailable) return;
     setNotifyStep(false);
     setSaving(true);
     setError(null);
     try {
-      await onSubmit(values, options);
+      await onSubmit(values, destinations ? { calendarId: destination } : options);
     } catch (err) {
       setError(err?.message || 'Something went wrong.');
       setSaving(false);
@@ -69,7 +72,7 @@ const EventForm = ({ initial, heading, headingId, submitLabel = 'Save', onSubmit
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || unavailable) return;
     if (askNotify && dirty) { setNotifyStep(true); return; }
     submit();
   };
@@ -82,6 +85,7 @@ const EventForm = ({ initial, heading, headingId, submitLabel = 'Save', onSubmit
   return (
     <form onSubmit={handleSubmit} onKeyDown={onKeyDown} className="p-5 space-y-3.5" noValidate>
       <h2 id={headingId} className="font-serif text-[26px] leading-none text-ink">{heading}</h2>
+      {destinations && <CalendarDestination choices={destinations} value={destination} onChange={setDestination} disabled={saving} />}
       <div>
         <label htmlFor={`${uid}-title`} className="sr-only">Title</label>
         <input
@@ -157,7 +161,7 @@ const EventForm = ({ initial, heading, headingId, submitLabel = 'Save', onSubmit
         <button type="button" onClick={onCancel} className="rounded-full border border-line px-4 py-1.5 text-sm font-medium text-ink-soft hover:bg-paper transition-colors">
           Cancel
         </button>
-        <button type="submit" disabled={saving} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-1.5 text-sm font-medium text-paper hover:bg-ink-soft disabled:opacity-50 transition-colors">
+        <button type="submit" disabled={saving || unavailable} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-1.5 text-sm font-medium text-paper hover:bg-ink-soft disabled:opacity-50 transition-colors">
           {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
           {submitLabel}
         </button>

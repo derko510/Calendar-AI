@@ -35,7 +35,7 @@ I'd like you to take three things away from it:
    by searching.
 
 Stack: React 19, Vite and Tailwind in the browser; one Express function on Vercel; Google Calendar API;
-Claude Haiku 5.5 and Groq for the AI. No database.
+Claude Haiku 5.5 and Groq for the AI. SQLite locally or PostgreSQL for linked accounts.
 
 ---
 
@@ -51,19 +51,20 @@ There are three parts:
 | **API** (`client/api/index.js`) | one serverless function on Vercel | Keeps the user signed in (`/api/auth/*`) and runs the AI agent (`/api/assistant/message`) |
 | **Outside services** | Google, Anthropic, Groq | Sign-in and calendar data; the language models |
 
-**The server is stateless.** I didn't add a database. Here is where each kind of data lives:
+**Storage by data type**
 
 | Data | Where |
 |---|---|
 | Calendar events | Google Calendar. The browser sends the relevant fields with each chat message. |
 | Who is signed in | One encrypted cookie in the browser |
 | Chat history | The open browser tab (the last few turns are sent with each message) |
-| View settings | The browser's localStorage |
+| Linked Google accounts | Account store with encrypted refresh tokens, scoped to the primary Google identity |
+| Calendar visibility | Account store when enabled, otherwise localStorage |
+| Calendar view | Browser localStorage |
 | AI answers | Not stored |
 
-**Why no database:** Google Calendar is already the source of truth, so a second copy would need syncing and
-could go stale. There's also nothing to back up, migrate or leak. The cost is that there's no chat history
-across devices, and the visitor rate limit lives in server memory, so it's best effort.
+Google Calendar remains the source of truth for events. The account store lets people return to their linked
+accounts and calendar choices across devices. Chat history stays in the tab and rate limits remain best effort.
 
 ---
 
@@ -228,8 +229,8 @@ tokens after 7 days. I had to set it to "In production" to get long sessions.
 
 ## 8. How I handled security
 
-- **Tokens.** The refresh token only ever exists encrypted in an httpOnly cookie. The page holds a 1-hour
-  token in memory. Nothing sensitive is in localStorage.
+- **Tokens.** The primary refresh token is encrypted in an httpOnly cookie. Linked refresh tokens are encrypted
+  in the account store. The page keeps access tokens in memory.
 - **Cross-site requests.** Auth routes require a custom header, which forces a browser preflight. The
   origin list is exact, and the cookie is `SameSite=Lax`.
 - **Untrusted calendar text.** Anyone can send you an invite, so I treat titles, descriptions and locations
@@ -330,7 +331,7 @@ It can only propose. Creates are validated and shown for confirmation. Deletes a
 own searches and also need confirmation. Calendar text is marked as data, and I have an eval case for an
 instruction hidden in an event title.
 
-**Why is the server stateless? What does that cost you?**
+**Why keep events out of the account database?**
 Google is the source of truth, so a copy would add sync problems and a leak risk. The cost is that there's no
 cross-device history and the rate limit is best effort.
 
@@ -352,5 +353,5 @@ and frontend tests.
 
 **How was it built?**
 I used AI coding agents that did much of the implementation, and I directed them. I chose the goals and made
-the product and cost decisions: a free tier for visitors, Claude for me, no database, and what to cut. I
+the product and cost decisions: a free tier for visitors, Claude for me, account storage, and what to cut. I
 reviewed the results through tests, evals and security reviews. I'm ready to open any file and explain it.

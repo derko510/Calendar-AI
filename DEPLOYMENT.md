@@ -5,9 +5,16 @@ the React build is served as static files and `client/api/index.js` (the Express
 serverless function at `/api/*` on the same domain. Same-origin requests need no CORS setup and no `VITE_API_URL`;
 `ALLOWED_ORIGINS` is only needed if you serve the app from a custom domain (see the table).
 
-The API is stateless (no database): the browser loads events from Google and sends them with each chat message.
-The only sign-in state is one encrypted, httpOnly cookie that holds your Google refresh token, so you stay signed in
-for months (see [Staying signed in](#staying-signed-in)).
+The browser loads events from Google. The encrypted session cookie holds the primary refresh token.
+To enable linked accounts and synced visibility on Vercel, configure a persistent PostgreSQL database.
+Without it, Vercel supports the primary account with browser-local calendar selections.
+
+The account tables are created on first use. Give the database role permission to create and update
+tables. Use a TLS-enabled connection string and keep it server-side. `POSTGRES_URL` is also recognized.
+Keep `SESSION_SECRET` stable. Rotating it invalidates sessions and requires reconnecting linked accounts.
+Locally, use Node 22.13+ for built-in SQLite. Set `ACCOUNTS_DB_PATH` to override the default
+`Calendar-AI/accounts.sqlite` under local app data on Windows or the user data directory on Linux. `ACCOUNT_STORE=off` disables account storage.
+The app supports up to ten linked accounts per profile.
 
 ## Prerequisites
 
@@ -26,6 +33,7 @@ for months (see [Staying signed in](#staying-signed-in)).
 | --- | --- |
 | `VITE_GOOGLE_CLIENT_ID` | Google sign-in in the browser |
 | `GOOGLE_CLIENT_ID` | the server's half of sign-in; same value as `VITE_GOOGLE_CLIENT_ID` (falls back to it if unset) |
+| `DATABASE_URL` | Server-only PostgreSQL connection URL for linked accounts and synced calendar preferences. Use a separate database for previews. |
 | `GOOGLE_CLIENT_SECRET` | swapping Google's sign-in code for a refresh token (server only, never `VITE_`) |
 | `SESSION_SECRET` | encrypting the sign-in cookie: 32+ random characters. Changing it signs everyone out |
 | `GROQ_API_KEY` | free-tier AI for everyone who is not an owner (and the demo), and the backup for owners |

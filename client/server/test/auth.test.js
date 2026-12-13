@@ -90,6 +90,7 @@ before(async () => {
   process.env.GOOGLE_CLIENT_SECRET = 'shh';
   process.env.SESSION_SECRET = SECRET;
   delete process.env.VERCEL;
+  process.env.ACCOUNT_STORE = 'off'; // these tests cover the cookie session; accounts.test.js covers the store
   realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     const body = Object.fromEntries(new URLSearchParams(init.body || ''));

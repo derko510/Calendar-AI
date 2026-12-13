@@ -6,8 +6,8 @@ Chat with your Google Calendar: ask questions ("When was my last dentist appoint
 
 - Answer calendar questions correctly. Dates and filtering are done by code, not by the model.
 - Never change the calendar without the user clicking Confirm.
-- Stay stateless and cheap: no database, free-tier AI first, one serverless function.
-- Stay signed in for months without storing tokens on a server.
+- Keep events in Google Calendar. Persist only account data and calendar selections.
+- Keep primary sign-in in an encrypted cookie and encrypt linked refresh tokens at rest.
 - Measure accuracy with repeatable evals instead of guessing.
 
 ## 2. Architecture
@@ -27,7 +27,7 @@ Browser (React SPA, Vite)                    Vercel, one project rooted at clien
 
 - **Frontend**: React (Vite) SPA with Month / Week / Day views and the Ask panel (`RealCalendarBot.jsx`). It holds the 1-hour Google access token in memory and calls Google Calendar directly to list, create and delete events.
 - **Backend**: one Express app, `client/api/index.js`, run by Vercel as a serverless function (`vercel.json` rewrites `/api/*` to it, 30 s max). Routes: `/api/auth/*`, `/api/assistant/message`, `/api/health`.
-- **Data store**: Google Calendar only. The API keeps nothing between requests.
+- **Data store**: Google Calendar for events. Account storage for linked credentials and visibility preferences.
 - **Demo mode**: `/?demo` shows sample events (`src/demo/sampleEvents.js`). The demo chat is on by default (Groq only, rate limited); `DEMO_CHAT_ENABLED=false` turns it off.
 
 ## 3. One chat message
@@ -70,6 +70,11 @@ The model decides what to look for; code does the date math.
 3. `POST /api/auth/refresh`: decrypts the cookie, gets a new access token from Google, and re-issues the cookie (sliding window). A revoked or expired grant clears the cookie and returns 401.
 4. `POST /api/auth/logout`: revokes the refresh token at Google (best effort) and clears the cookie.
 
+The primary Google subject identifies the Calendar AI profile. Authenticated requests to the auth routes
+`/link`, `/unlink`, `/token` and `/visibility` manage linked Google grants and per-calendar selections.
+Linked accounts do not change the AI tier or provide alternate sign-ins. The account store uses SQLite locally
+and PostgreSQL on Vercel. The browser routes each calendar request through the corresponding Google account.
+
 If Google sends no refresh token on a repeat sign-in, the one in the existing cookie is reused when it belongs to the same Google account; otherwise the server answers `consent_required`. While the OAuth consent screen is in Testing, Google expires refresh tokens after 7 days, so the screen should be In production (see `DEPLOYMENT.md`).
 
 ## 7. Security model
@@ -78,7 +83,7 @@ If Google sends no refresh token on a repeat sign-in, the one in the existing co
 - **Secrets**: the Google client secret, `SESSION_SECRET` and AI keys exist only in server env vars. Only `VITE_*` values reach the browser. `/api/health` returns booleans and labels, never any part of a key.
 - **CSRF**: `/api/auth/*` requires the header `X-Requested-With: calendar-ai`, which cross-site pages cannot send without a CORS preflight that the policy refuses.
 - **CORS**: same-origin always passes; otherwise only the allowed origins (`ALLOWED_ORIGINS`, default localhost:5173, 127.0.0.1:5173 and the production domain). Anything else, including `Origin: null`, gets a clean 403.
-- **Errors**: body-parser errors map to 413 `payload_too_large` and 400 `bad_json`; everything else is a generic 500 with the stack only in server logs. Tokens, codes and emails are never logged.
+- **Errors**: body-parser errors map to 413 `payload_too_large` and 400 `bad_json`; everything else is a generic 500 without echoing the exception. Tokens, codes and emails are never logged.
 - **Least privilege**: the model can only call the four tools, cannot touch the calendar, and cannot name events it did not see. `helmet` sets security headers.
 
 ## 8. AI providers and fallback

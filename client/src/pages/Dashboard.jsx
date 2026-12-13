@@ -1,5 +1,9 @@
+import CalendarList from '../components/CalendarList';
+import usePhone from '../hooks/usePhone';
+import { getAccounts, saveVisibility } from '../services/auth';
+import { calendarLabel, destinations } from '../utils/accountCalendars';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { CalendarDays, MessageCircle, X } from 'lucide-react';
+import { CalendarDays, MessageCircle, Plus, X } from 'lucide-react';
 import { addDays, addMonths, format, startOfMonth } from 'date-fns';
 import GoogleCalendar from '../components/GoogleCalendar';
 import RealCalendarBot from '../components/RealCalendarBot';
@@ -14,7 +18,6 @@ const REFETCH_AFTER_MUTATION_MS = 1500;
 const WINDOW_MONTHS_BEFORE = 3;
 const WINDOW_MONTHS_AFTER = 3;
 const EXTEND_BUFFER_MONTHS = 1; // load a month beyond what's on screen when the window grows
-const VISIBILITY_KEY = 'calendar.visibility';
 const LOCAL_FIELDS = ['calendarId', 'calendarName', 'calendarColor', 'calendarPrimary', 'isWritable'];
 const RSVP_TOAST = { accepted: 'Accepted', tentative: 'Marked as maybe', declined: 'Declined' };
 
@@ -30,17 +33,17 @@ const errorText = (err) => {
   return status && !msg.includes(String(status)) ? `${msg} (HTTP ${status})` : msg;
 };
 
-const readVisibility = () => {
+const readVisibility = (key) => {
   try {
-    const parsed = JSON.parse(localStorage.getItem(VISIBILITY_KEY) || '{}');
+    const parsed = JSON.parse(localStorage.getItem(key) || '{}');
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
   }
 };
 
-const writeVisibility = (value) => {
-  try { localStorage.setItem(VISIBILITY_KEY, JSON.stringify(value)); } catch { /* storage blocked */ }
+const writeVisibility = (key, value) => {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage blocked */ }
 };
 
 const initialWindow = () => {
@@ -54,7 +57,14 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
   const service = demo ? demoCalendarService : googleCalendarService;
   const [events, setEvents] = useState([]); // every loaded copy, keyed by calendarId + id
   const [calendars, setCalendars] = useState([]);
-  const [visibility, setVisibility] = useState(readVisibility); // { calendarId: boolean } overrides
+  const [accounts, setAccounts] = useState(() => userCredential?.accounts || []);
+  const [failedAccountIds, setFailedAccountIds] = useState([]);
+  const ownerId = accounts.find(a => a.primary)?.id;
+  const storageKey = 'calendar.visibility.' + (demo ? 'demo' : ownerId);
+  const syncEnabled = !!userCredential?.linkingEnabled;
+  const [visibility, setVisibility] = useState(() =>
+    syncEnabled ? (userCredential.visibility || {}) : readVisibility(storageKey));
+  const visibilityWrites = useRef(new Map());
   const [loadWindow, setLoadWindow] = useState(initialWindow); // [from, to) loaded for the shown calendars
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -66,7 +76,23 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
   const [focusRequest, setFocusRequest] = useState(null);
   const [mobilePane, setMobilePane] = useState('calendar');
   const [now, setNow] = useState(() => new Date());
+  const phone = usePhone();
+  const newEventRef = useRef(null);
   const chatInputRef = useRef(null);
+  const viewportRef = useRef(null);
+
+  // Keep the composer above the software keyboard on browsers that only resize the visual viewport.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!phone || !viewport) return;
+    const resize = () => {
+      if (!viewportRef.current || viewport.scale !== 1) return;
+      viewportRef.current.style.setProperty('--phone-height', `${viewport.height}px`);
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    return () => viewport.removeEventListener('resize', resize);
+  }, [phone, loading]);
   const toastTimer = useRef(null);
   const inFlight = useRef(null);
   const reloadQueued = useRef(false);
@@ -118,6 +144,13 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
       try {
         if (userCredential?.accessToken) service.setAccessToken(userCredential.accessToken);
         const cals = await service.listCalendars();
+        if (mutationSeq.current !== seq) {
+          reloadQueued.current = true;
+          return;
+        }
+        if (!demo) setAccounts(getAccounts());
+        setFailedAccountIds(service.getAccountFailures?.() || []);
+        setCalendars(cals);
         const shown = cals.filter(c => isShown(c));
         const { from, to } = windowRef.current;
         const { events: fetched, failed } = await service.getEventsForCalendars(shown, from.toISOString(), to.toISOString());
@@ -126,17 +159,16 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
           scheduleRefetch();
           return;
         }
+        const failures = service.getAccountFailures?.() || [];
+        setFailedAccountIds(failures);
         const failedIds = new Set(failed.map(f => f.calendar.id));
-        setCalendars(cals);
         setEvents(prev => mergeEvents(prev, fetched, from, to, id => !failedIds.has(id)));
         setError(null);
-        setNotice(failed.length ? `Couldn’t refresh ${names(failed)} — showing saved events.` : null);
-        if (failed.length) console.warn('Some calendars failed to load:', failed);
+        setNotice(failures.length ? 'Some accounts couldn’t load. Open Calendars to reconnect or try again.' : failed.length ? `Couldn’t refresh ${names(failed)} — showing saved events.` : null);
         setLastUpdated(new Date());
         lastLoadAt.current = Date.now();
         loadedOnce.current = true;
       } catch (err) {
-        console.error('Failed to load calendar events:', err);
         if (isAuthError(err)) {
           setError({ message: 'Your Google session has expired. Sign in again to keep your calendar in sync.', auth: true });
         } else if (eventsRef.current.length > 0) {
@@ -159,7 +191,7 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
     inFlight.current = run;
     return run;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refs and stable helpers
-  }, [service, userCredential, isShown]);
+  }, [demo, service, userCredential, isShown]);
 
   const scheduleRefetch = useCallback(() => {
     clearTimeout(refetchTimer.current);
@@ -200,7 +232,6 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
         retry = true; // the screen may still need more (e.g. both ends)
       }
     } catch (err) {
-      console.error('Failed to load more events:', err);
       if (isAuthError(err)) setError({ message: 'Your Google session has expired. Sign in again to keep your calendar in sync.', auth: true });
       else setNotice(`Couldn’t load events for ${format(gapFrom, 'MMM yyyy')} – ${format(addDays(gapTo, -1), 'MMM yyyy')}: ${errorText(err)}`);
       // no retry loop: the next navigation (or Refresh) tries again
@@ -254,15 +285,39 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
     const next = { ...visibilityRef.current, [id]: show };
     visibilityRef.current = next;
     setVisibility(next);
-    writeVisibility(next);
+    if (syncEnabled) {
+      // A fast off/on must reach storage in the same order.
+      const writes = visibilityWrites.current;
+      const request = (writes.get(id) || Promise.resolve())
+        .then(() => saveVisibility(id, show))
+        .catch(() => notify('Calendar selection couldn’t sync. Try toggling it again.', 'error'))
+        .finally(() => { if (writes.get(id) === request) writes.delete(id); });
+      writes.set(id, request);
+    } else {
+      writeVisibility(storageKey, next);
+    }
     // Newly shown calendars are loaded for the whole window; hidden ones are dropped at the next load
     if (show) loadEvents({ silent: true });
-  }, [loadEvents]);
+  }, [loadEvents, notify, storageKey, syncEnabled]);
+
+  const changeAccounts = (next) => {
+    mutationSeq.current += 1;
+    setAccounts(next);
+    const active = new Set(next.map(a => a.id));
+    setCalendars(prev => prev.filter(c => active.has(c.accountId)));
+    setFailedAccountIds(prev => prev.filter(id => active.has(id)));
+    refresh();
+  };
+  const choices = destinations(calendars, visibleCalendars, ownerId);
 
   // What the views and the chat see: shown calendars only, one copy per event
   const visibleEvents = useMemo(
-    () => dedupeAcrossCalendars(events.filter(e => visibleCalendars.has(e.calendarId || 'primary'))),
-    [events, visibleCalendars]
+    () => {
+      const labels = new Map(calendars.map(c => [c.id, calendarLabel(c)]));
+      return dedupeAcrossCalendars(events.filter(e => visibleCalendars.has(e.calendarId || 'primary')))
+        .map(e => ({ ...e, calendarName: labels.get(e.calendarId) || e.calendarName }));
+    },
+    [events, visibleCalendars, calendars]
   );
 
   const loadedRange = useMemo(() => ({
@@ -287,31 +342,31 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
   const calendarMeta = (calendarId) => {
     const cal = calendarsRef.current.find(c => c.id === calendarId);
     return cal
-      ? { calendarId: cal.id, calendarName: cal.summary, calendarColor: cal.backgroundColor, calendarPrimary: cal.primary, isWritable: cal.writable }
+      ? { calendarId: cal.id, calendarName: calendarLabel(cal), calendarColor: cal.backgroundColor, calendarPrimary: cal.primary, isWritable: cal.writable }
       : { calendarId, isWritable: true };
   };
 
-  // The chat may hand back an event without its calendar; find the loaded copy
-  const resolveEvent = (event) => {
-    if (event?.calendarId) return event;
-    return eventsRef.current.find(e => e.id === event?.id && e.isWritable !== false)
-      || eventsRef.current.find(e => e.id === event?.id)
-      || event;
-  };
+  // Never redirect a stale confirmation to a different copy of an invitation.
+  const resolveEvent = useCallback((event) => {
+    const current = eventsRef.current.find(e => eventKey(e) === eventKey(event));
+    const cal = calendarsRef.current.find(c => c.id === current?.calendarId);
+    if (!current || !cal || !isShown(cal)) throw new Error('This event is no longer visible. Refresh and try again.');
+    return current;
+  }, [isShown]);
 
   const createEvent = useCallback((payload, calendarId, options = {}) => mutate(async () => {
-    const target = calendarId && calendarId !== 'primary'
-      ? calendarId
-      : calendarsRef.current.find(c => c.primary)?.id || 'primary';
+    const target = calendarsRef.current.find(c => c.id === calendarId && c.writable && isShown(c))?.id;
+    if (!target) throw new Error('Choose a visible calendar you can edit.');
     const created = await service.createEvent(target, payload, options);
     const event = { ...created, ...calendarMeta(target) };
     setEvents(prev => [...prev.filter(e => eventKey(e) !== eventKey(event)), event]);
     return event;
-  }), [service, mutate]);
+  }), [service, mutate, isShown]);
 
   const updateEvent = useCallback((original, changes, options = {}) => mutate(async () => {
     const event = resolveEvent(original);
     const calendarId = event.calendarId || 'primary';
+    if (event.isWritable === false) throw new Error('This calendar is read-only.');
     let updated;
     if (typeof service.patchEvent === 'function') {
       updated = await service.patchEvent(calendarId, event.id, changes, options);
@@ -323,14 +378,15 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
     const merged = { ...event, ...updated, ...calendarMeta(calendarId), isWritable: event.isWritable };
     setEvents(prev => prev.map(e => (eventKey(e) === eventKey(event) ? merged : e)));
     return merged;
-  }), [service, mutate]);
+  }), [service, mutate, resolveEvent]);
 
   const deleteEvent = useCallback((original, options = {}) => mutate(async () => {
     const event = resolveEvent(original);
+    if (event.isWritable === false) throw new Error('This calendar is read-only.');
     await service.deleteEvent(event.calendarId || 'primary', event.id, options);
     setEvents(prev => prev.filter(e => eventKey(e) !== eventKey(event)));
     return event.id;
-  }), [service, mutate]);
+  }), [service, mutate, resolveEvent]);
 
   // RSVP: only the signed-in guest's answer changes; the attendees list is sent in full
   const respondToEvent = useCallback((original, status) => mutate(async () => {
@@ -342,7 +398,7 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
     setEvents(prev => prev.map(e => (eventKey(e) === eventKey(event) ? merged : e)));
     notify(RSVP_TOAST[status]);
     return merged;
-  }), [service, mutate, notify]);
+  }), [service, mutate, notify, resolveEvent]);
 
   const openEventFromChat = useCallback((id) => {
     if (!visibleEvents.some(e => e.id === id)) {
@@ -372,7 +428,7 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
   const paneClass = (pane) => `min-h-0 h-full ${mobilePane === pane ? 'block' : 'hidden'} lg:block`;
 
   return (
-    <div className="h-[100dvh] bg-paper p-2 sm:p-3 lg:p-5 flex flex-col gap-2 lg:gap-3 overflow-hidden">
+    <div ref={viewportRef} className="schedule-shell h-[100dvh] bg-paper sm:p-3 lg:p-5 flex flex-col sm:gap-2 lg:gap-3 overflow-hidden">
       {error && (
         <div role="alert" className="w-full max-w-3xl mx-auto rounded-xl border border-accent/30 bg-accent-soft px-4 py-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
           <p className="text-sm text-[#6B2E17] text-center">{error.message}</p>
@@ -404,6 +460,7 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
         <div className="h-full grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px] gap-3 lg:gap-4">
           <section className={paneClass('calendar')} aria-label="Calendar">
             <GoogleCalendar
+              newEventRef={newEventRef}
               events={visibleEvents}
               now={now}
               demo={demo}
@@ -418,6 +475,8 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
               onRefresh={refresh}
               refreshing={refreshing}
               lastUpdated={lastUpdated}
+              accountControls={{ accounts, failedAccountIds, linkingEnabled: syncEnabled, onAccountsChange: changeAccounts }}
+              destinations={choices}
               calendars={calendars}
               visibleCalendars={visibleCalendars}
               onToggleCalendar={toggleCalendar}
@@ -427,6 +486,8 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
           </section>
           <section className={paneClass('chat')} aria-label="Assistant">
             <RealCalendarBot
+              key={JSON.stringify([...visibleCalendars].sort())}
+              destinations={choices}
               demo={demo}
               events={visibleEvents}
               loadedRange={loadedRange}
@@ -442,6 +503,22 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
       </div>
 
       {/* Phone: switch between calendar and chat */}
+      {phone ? (
+        <nav className="phone-nav" aria-label="Panels">
+          <button type="button" aria-pressed={mobilePane === 'calendar'} onClick={() => setMobilePane('calendar')}>
+            <CalendarDays size={21} /> Schedule
+          </button>
+          <button type="button" aria-pressed={mobilePane === 'chat'} onClick={focusChat}>
+            <MessageCircle size={21} /> Ask
+          </button>
+          <button type="button" onClick={() => newEventRef.current?.()}>
+            <Plus size={22} className="bg-ink text-paper rounded-full" /> New
+          </button>
+          <CalendarList phone accounts={accounts} failedAccountIds={failedAccountIds} linkingEnabled={syncEnabled}
+            onAccountsChange={changeAccounts} onSignOut={handleSignOut} demo={demo} calendars={calendars}
+            visible={visibleCalendars} onToggle={toggleCalendar} onRefresh={refresh} refreshing={refreshing} />
+        </nav>
+      ) : (
       <nav className="lg:hidden shrink-0 grid grid-cols-2 gap-1 rounded-full bg-surface border border-line p-1" aria-label="Panels">
         {[['calendar', 'Calendar', <CalendarDays key="i" className="w-4 h-4" aria-hidden="true" />], ['chat', 'Ask', <MessageCircle key="i" className="w-4 h-4" aria-hidden="true" />]].map(([pane, label, icon]) => (
           <button
@@ -456,8 +533,9 @@ const Dashboard = ({ userCredential, onSignOut, demo = false }) => {
           </button>
         ))}
       </nav>
+      )}
 
-      <div className={`fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[60] transition-all duration-300 ${toast ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'}`} role="status" aria-live="polite">
+      <div className={`fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-40 transition-all duration-300 ${toast ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'}`} role="status" aria-live="polite">
         {toast && (
           <div className={`text-sm px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap ${toast.tone === 'error' ? 'bg-accent text-white' : 'bg-ink text-paper'}`}>
             {toast.message}

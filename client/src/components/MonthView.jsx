@@ -53,7 +53,7 @@ const MonthView = memo(function MonthView({ currentDate, events, now, onDayClick
       </div>
       <div ref={bodyRef} className="flex-1 min-h-0 flex flex-col">
         {weeks.map((week, wi) => (
-          <div key={wi} className="grid grid-cols-7 flex-1 min-h-[72px]">
+          <div key={wi} className="grid grid-cols-7 flex-1 min-h-0 sm:min-h-[72px]">
             {week.map((day, di) => {
               const dayEvents = byDay[wi * 7 + di];
               const inMonth = isSameMonth(day, monthStart);
@@ -79,7 +79,12 @@ const MonthView = memo(function MonthView({ currentDate, events, now, onDayClick
                       {format(day, 'd')}
                     </button>
                   </div>
-                  <div className="mt-0.5 space-y-0.5">
+                  <div className="flex flex-wrap justify-center gap-1 mt-1 sm:hidden" aria-hidden="true">
+                    {dayEvents.slice(0, 3).map(({ event }) => (
+                      <span key={event.id} className={`w-1.5 h-1.5 rounded-full ${getEventTone(event).dot}`} />
+                    ))}
+                  </div>
+                  <div className="hidden sm:block mt-0.5 space-y-0.5">
                     {visible.map(({ event, start, end, allDayRow: rowEvent, continuesBefore: continues }) => {
                       const tone = getEventTone(event);
                       const past = end < now;

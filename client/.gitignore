@@ -33,3 +33,6 @@ Thumbs.db
 
 # Debug files
 debug*.html
+
+# Local account store (linked Google accounts, node:sqlite)
+.data/
