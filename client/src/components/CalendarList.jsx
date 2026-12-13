@@ -403,7 +403,7 @@ const CalendarList = ({
           </p>
         </div>
 
-        <div className="sticky bottom-0 sm:static border-t border-line bg-paper px-4 py-3 sm:rounded-b-2xl">
+        <div className="sticky bottom-0 z-[5] border-t border-line bg-paper px-4 py-3 sm:rounded-b-2xl">
           {canLink ? (
             <>
               <button
